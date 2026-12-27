@@ -9,6 +9,7 @@ concurrency: herald-ota-publication
 jobs:
   publish:
     if: github.repository == 'wkipo/Herald' && github.event.repository.private == false
+    environment: production
     runs-on: ubuntu-24.04
     defaults:
       run:
