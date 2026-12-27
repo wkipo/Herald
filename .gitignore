@@ -24,3 +24,4 @@ arduino_secrets.h
 *.key
 *.pem
 /.arduino-herald/
+!ota_public.pem

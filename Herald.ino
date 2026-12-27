@@ -7,6 +7,8 @@
 #include <WiFi.h>
 #include "FT6236.h"
 #include "ui.h"
+#include "ota_ui.h"
+#include <esp_ota_ops.h>
 #include "ui_ScreensaverScreen.h"
 #include "entity_icons.h"
 #include "config_store.h"
@@ -126,6 +128,7 @@ bool hasUpdated = false;
 int screenBrightness = 255;
 static bool screensaverActive = false;
 static bool suppressWakeTouch = false;
+static bool touchHeld = false;
 static bool wakePending = false;
 static int8_t pendingRoomStep = 0;
 static lv_indev_t *touchInput = nullptr;
@@ -342,6 +345,7 @@ void my_touchpad_read(lv_indev_drv_t *indev_driver, lv_indev_data_t *data) {
 #endif
   bool pressed = pos[0] >= 0 && pos[0] < screenHeight &&
                  pos[1] >= 0 && pos[1] < screenWidth;
+  touchHeld = pressed;
   if (suppressWakeTouch) {
     if (!pressed) {
       suppressWakeTouch = false;
@@ -374,7 +378,7 @@ void my_touchpad_read(lv_indev_drv_t *indev_driver, lv_indev_data_t *data) {
       startY = data->point.y;
       swipeStep = 0;
     }
-    if (dimOverlayActive) trackSwipe = false;
+    if (dimOverlayActive || otaUiActive()) trackSwipe = false;
     if (trackSwipe) {
       int dx = data->point.x - startX;
       int dy = data->point.y - startY;
@@ -984,6 +988,11 @@ void handleRoomNavigation() {
 }
 
 void on_nav_clicked(lv_event_t *e) {
+  if (lv_event_get_code(e) == LV_EVENT_LONG_PRESSED) {
+    lv_indev_wait_release(touchInput);
+    otaUiCheck();
+    return;
+  }
   pendingRoomStep = 1;
 }
 
@@ -1000,10 +1009,9 @@ void registerEvents() {
   lv_label_set_text(ui_time, "--:--");
   lv_obj_set_width(ui_roomName, 330);
   lv_label_set_long_mode(ui_roomName, LV_LABEL_LONG_DOT);
-  if (appCfg.room_count > 1) {
-    lv_obj_add_flag(ui_Panel2, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb(ui_Panel2, on_nav_clicked, LV_EVENT_CLICKED, NULL);
-  }
+  lv_obj_add_flag(ui_Panel2, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_add_event_cb(ui_Panel2, on_nav_clicked, LV_EVENT_CLICKED, NULL);
+  lv_obj_add_event_cb(ui_Panel2, on_nav_clicked, LV_EVENT_LONG_PRESSED, NULL);
 }
 
 // ── "Setup needed" screen (shown after WiFi connects, before full config) ──
@@ -1062,6 +1070,9 @@ void createSetupNeededScreen() {
 }
 
 // ── setup() ──────────────────────────────────────────────────────
+// Let the first UI loop validate a new slot after successful initialization.
+extern "C" bool verifyRollbackLater() { return true; }
+
 void setup() {
   // Power management — run at full speed, idle down to 80 MHz
   esp_pm_config_esp32s3_t pm_config = {
@@ -1210,6 +1221,16 @@ void loop() {
 #endif
   if (buzzerActive && millis() - buzzerStarted >= 200) stopBuzzer();
   lv_timer_handler();
+  static bool bootChecked = false;
+  if (!bootChecked && millis() >= 15000) {
+    esp_ota_img_states_t state;
+    if (esp_ota_get_state_partition(esp_ota_get_running_partition(), &state) == ESP_OK &&
+        state == ESP_OTA_IMG_PENDING_VERIFY) {
+      if (esp_ota_mark_app_valid_cancel_rollback() != ESP_OK)
+        esp_ota_mark_app_invalid_rollback_and_reboot();
+    }
+    bootChecked = true;
+  }
   handlePendingWake();
   handleRoomNavigation();
 
@@ -1242,6 +1263,9 @@ void loop() {
     ESP.restart();
   }
 
+  otaUiTick(!screensaverActive && !dimOverlayActive && !suppressWakeTouch &&
+            !touchHeld);
+  if (otaUiActive()) lastTouchUpdate = now;
   applyHaResults();
 
   // Refresh HA data once each time we return from screensaver
