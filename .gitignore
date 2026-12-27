@@ -1,0 +1,26 @@
+# Local tools and macOS
+.DS_Store
+.claude/
+.codex/
+.vscode/
+.idea/
+icons/pythonScript/imgconv/
+__pycache__/
+*.py[cod]
+.venv/
+
+# Arduino outputs
+/build/
+/out/
+*.bin
+*.elf
+*.map
+
+# Local credentials
+.env
+.env.*
+secrets.h
+arduino_secrets.h
+*.key
+*.pem
+/.arduino-herald/

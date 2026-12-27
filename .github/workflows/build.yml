@@ -1,0 +1,22 @@
+name: Herald firmware
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: Herald
+          persist-credentials: false
+      - uses: arduino/setup-arduino-cli@v2
+        with:
+          version: 1.4.1
+      - name: Run host regression tests
+        working-directory: Herald
+        run: python3 -m unittest discover -s tests -v
+      - name: Compile ESP32-S3 firmware
+        working-directory: Herald
+        run: bash tools/build.sh --install
