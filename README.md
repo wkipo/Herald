@@ -3,6 +3,14 @@
 Herald is a 480×320 ESP32-S3 touchscreen controller for Home Assistant.
 It supports room navigation, thermostat presets, lighting and a screensaver.
 
+## License
+
+You may fork, modify, reuse and share Herald for free under the
+[Herald Source-Available License](LICENSE). Selling Herald, a modified
+version or a device that includes it requires prior written permission
+from wkipo. Contact [wkipo](https://github.com/wkipo) to discuss a sale.
+Third-party components retain their own licenses.
+
 ## Build from a fresh checkout
 
 Clone into a folder named `Herald` so Arduino can locate `Herald.ino`.
@@ -56,7 +64,7 @@ the new image confirms startup on a UI loop after 15 seconds of uptime.
 
 ### Configure release publishing once
 
-1. In the private Herald repository open **Settings → Secrets and variables → Actions**.
+1. In the Herald repository open **Settings → Secrets and variables → Actions**.
 2. Add `HERALD_SIGNING_KEY` with the complete matching RSA private PEM, including
    its header and footer. Back up the key securely outside the checkout.
    The public counterpart is in `ota_public.pem` and `ota_manifest.cpp`.
@@ -65,7 +73,8 @@ the new image confirms startup on a UI loop after 15 seconds of uptime.
    **Publish Herald OTA** workflow stamps the version, tests, builds, signs
    and publishes `firmware.bin` and `manifest.json`. Use increasing three-part
    versions with components from 0 to 65535. The workflow uses the built-in
-   GitHub Actions token and runs only in a private repository.
+   GitHub Actions token and publishes only when `wkipo/Herald` is public.
+   Each release includes the Herald license.
 
 For the first device test, open the header menu, select **Later**, then hold
 the header again and install. Confirm that the reported version advances and

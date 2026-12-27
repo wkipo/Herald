@@ -1,0 +1,41 @@
+Herald Source-Available License, Version 1.0
+
+Copyright (c) 2026 wkipo
+
+Scope
+
+This license covers the original Herald code, documentation and artwork
+that the copyright holder has authority to license ("Herald"). Third-party
+materials and dependencies remain subject to their own licenses.
+
+Permission
+
+Subject to the conditions below, anyone may use, study, copy, fork, modify,
+build and distribute Herald, in source or binary form, including as part of
+another project. Internal use by individuals and organizations is permitted.
+
+Conditions
+
+1. You must obtain prior written permission from the copyright holder to
+   sell, license for a fee, or otherwise distribute Herald for compensation.
+   This applies to original and modified versions, in whole or substantial
+   part, including paid downloads, subscriptions that provide the software,
+   and sales of products or devices that include Herald, even if the
+   software is listed separately at no charge.
+
+2. When sharing Herald or a substantial part of it, include this license
+   and copyright notice with the source or accompanying documentation.
+   Identify your modifications. Recipients receive these same permissions
+   directly from the copyright holder for the covered Herald material.
+   You may not grant broader rights to that material.
+
+3. Nothing in this license limits rights granted under applicable law or
+   the licenses of third-party components, including rights to modify,
+   replace, relink or debug those components.
+
+Warranty and liability
+
+Herald is provided "as is", without express or implied warranties, including
+merchantability, fitness for a particular purpose and noninfringement. To
+the extent permitted by law, the copyright holder and contributors are not
+liable for claims or damages arising from Herald or its use.
