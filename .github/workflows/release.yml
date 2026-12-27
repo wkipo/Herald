@@ -1,0 +1,46 @@
+name: Publish Herald OTA
+on:
+  push:
+    tags: ['v*.*.*']
+permissions:
+  contents: write
+concurrency: herald-ota-publication
+
+jobs:
+  publish:
+    if: github.repository == 'wkipo/Herald' && github.event.repository.private == false
+    environment: production
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: Herald
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: Herald
+          persist-credentials: false
+      - name: Set firmware version from tag
+        run: python3 tools/package_ota.py stamp "$GITHUB_REF_NAME"
+      - uses: arduino/setup-arduino-cli@v2
+        with:
+          version: 1.4.1
+      - name: Test and compile release
+        run: |
+          python3 -m unittest discover -s tests -v
+          bash tools/build.sh --install
+      - name: Sign and verify application metadata
+        env:
+          HERALD_SIGNING_KEY: ${{ secrets.HERALD_SIGNING_KEY }}
+        run: python3 tools/package_ota.py package "$GITHUB_REF_NAME"
+      - name: Publish signed update
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_REPO: ${{ github.repository }}
+        run: |
+          gh api --paginate "repos/$RELEASE_REPO/releases" \
+            --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' \
+            > build/releases.txt
+          python3 tools/package_ota.py check "$GITHUB_REF_NAME"
+          gh release create "$GITHUB_REF_NAME" build/firmware.bin build/manifest.json LICENSE \
+            --repo "$RELEASE_REPO" --verify-tag --latest --title "Herald $GITHUB_REF_NAME" \
+            --notes "Firmware for Herald ESP32-S3 N16R8."

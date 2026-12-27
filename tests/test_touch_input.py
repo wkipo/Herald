@@ -42,6 +42,8 @@ const int screenWidth = 480, screenHeight = 320, LCD_BL = 46;
 unsigned long lastTouchUpdate = 0;
 bool provisioningMode = false, needsSetup = false, screensaverActive = true;
 bool wakePending = false, suppressWakeTouch = false, hasUpdated = true;
+bool touchHeld = false;
+bool otaUiActive() { return false; }
 bool dimOverlayActive = false, waitRelease = false;
 int8_t pendingRoomStep = 0;
 struct { int room_count; } appCfg = {3};
