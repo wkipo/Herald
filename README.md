@@ -56,21 +56,16 @@ the new image confirms startup on a UI loop after 15 seconds of uptime.
 
 ### Configure release publishing once
 
-1. Create a public GitHub repository named `wkipo/Herald-Releases` with an
-   initial README so it has a default branch. The release assets are public.
-   The source repository can stay private.
-2. In the source repository open **Settings → Secrets and variables → Actions**.
-   Add `HERALD_RELEASE_TOKEN`, a fine-grained token scoped to the release
-   repository with Contents read/write permission.
-3. Add `HERALD_SIGNING_KEY` with the complete matching RSA private PEM, including
+1. In the private Herald repository open **Settings → Secrets and variables → Actions**.
+2. Add `HERALD_SIGNING_KEY` with the complete matching RSA private PEM, including
    its header and footer. Back up the key securely outside the checkout.
    The public counterpart is in `ota_public.pem` and `ota_manifest.cpp`.
    Restrict release tags and workflow edits to trusted maintainers.
-4. Push a stable tag such as `v0.1.1` from the reviewed OTA commit. The
+3. Push a stable tag such as `v0.1.1` from the reviewed OTA commit. The
    **Publish Herald OTA** workflow stamps the version, tests, builds, signs
    and publishes `firmware.bin` and `manifest.json`. Use increasing three-part
-   versions with components from 0 to 65535. The public repository receives
-   the application image only, plus its signed metadata.
+   versions with components from 0 to 65535. The workflow uses the built-in
+   GitHub Actions token and runs only in a private repository.
 
 For the first device test, open the header menu, select **Later**, then hold
 the header again and install. Confirm that the reported version advances and

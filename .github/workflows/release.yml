@@ -3,11 +3,12 @@ on:
   push:
     tags: ['v*.*.*']
 permissions:
-  contents: read
+  contents: write
 concurrency: herald-ota-publication
 
 jobs:
   publish:
+    if: github.event.repository.private == true
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -32,13 +33,13 @@ jobs:
         run: python3 tools/package_ota.py package "$GITHUB_REF_NAME"
       - name: Publish signed update
         env:
-          GH_TOKEN: ${{ secrets.HERALD_RELEASE_TOKEN }}
-          RELEASE_REPO: wkipo/Herald-Releases
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_REPO: ${{ github.repository }}
         run: |
           gh api --paginate "repos/$RELEASE_REPO/releases" \
             --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' \
             > build/releases.txt
           python3 tools/package_ota.py check "$GITHUB_REF_NAME"
           gh release create "$GITHUB_REF_NAME" build/firmware.bin build/manifest.json \
-            --repo "$RELEASE_REPO" --latest --title "Herald $GITHUB_REF_NAME" \
+            --repo "$RELEASE_REPO" --verify-tag --latest --title "Herald $GITHUB_REF_NAME" \
             --notes "Firmware for Herald ESP32-S3 N16R8."
