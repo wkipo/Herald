@@ -1,0 +1,50 @@
+:root {
+  font: 16px/1.55 system-ui, sans-serif;
+  color: #233039;
+  background: #f5f6f3;
+}
+body { max-width: 860px; padding: 0 24px; margin: auto; }
+header, footer, .intro, h2 { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+header, footer { padding: 20px 0; font-size: .9rem; }
+header { border-bottom: 1px solid #d5dad6; }
+a { color: #185951; text-underline-offset: .2em; }
+a:hover { color: #0e332e; }
+.brand { font-size: 1.5rem; font-weight: 750; text-decoration: none; letter-spacing: -.05em; }
+.intro { padding: 42px 0 32px; }
+h1, h2, p { margin: 0; }
+h1 { font-size: clamp(2.4rem, 6vw, 3.65rem); line-height: 1.1; letter-spacing: -.055em; }
+.intro p { margin-top: 10px; color: #52605e; }
+.board { border-left: 3px solid #247569; padding-left: 18px; font-size: .9rem; }
+.board span { display: block; color: #52605e; margin-top: 4px; }
+h2 { font-size: 1.4rem; letter-spacing: -.03em; flex-wrap: wrap; }
+.install { background: #202e34; color: #f7fbfa; border-radius: 20px; padding: clamp(22px, 5vw, 38px); }
+#version { font: 1rem ui-monospace, monospace; color: #b6e2d7; }
+.install p, details p { margin-top: 14px; }
+.install p { color: #dce5e7; }
+.install .warning { color: #ffe2aa; margin: 22px 0; }
+label { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; }
+input { accent-color: #ffdb91; width: 18px; height: 18px; margin: 4px 0; flex: none; }
+button {
+  background: #ffdb91;
+  color: #182428;
+  padding: 14px 26px;
+  margin-top: 20px;
+  border: none;
+  border-radius: 10px;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+button:hover:enabled { background: #ffe7b6; }
+button:disabled, esp-web-install-button[active] button { opacity: .58; cursor: default; }
+.guide { padding: 30px 0 0; }
+ol { padding-left: 1.4rem; }
+li { padding-left: 6px; margin: 10px 0; }
+li::marker { color: #185951; font-weight: 700; }
+details { padding: 18px 0; margin-top: 28px; border-block: 1px solid #d5dad6; }
+summary { font-weight: 650; cursor: pointer; }
+@media (max-width: 760px) {
+  .intro { flex-direction: column; align-items: flex-start; padding: 26px 0; }
+  body { padding: 0 16px; }
+  button { width: 100%; }
+}
