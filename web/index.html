@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Install Herald · USB installer</title>
+  <link rel="stylesheet" href="./install.css">
+  <script type="module" src="./install.js"></script>
+</head>
+<body>
+  <header>
+    <a class="brand" href="https://github.com/wkipo/Herald">Herald</a>
+    <a href="https://github.com/wkipo/Herald/releases">Firmware releases ↗</a>
+  </header>
+  <main>
+    <section class="intro">
+      <div>
+        <h1>Install Herald</h1>
+        <p>Set up a new touchscreen for Home Assistant.</p>
+      </div>
+      <div class="board">
+        <strong>Elecrow CrowPanel ESP Terminal · 3.5″</strong>
+        <span>DLC35010R · 480 × 320 parallel ILI9488<br>ESP32-S3 N16R8 · 16 MB flash · 8 MB PSRAM</span>
+      </div>
+    </section>
+    <section class="install" aria-labelledby="install-title">
+      <h2 id="install-title">USB installation <span id="version"></span></h2>
+      <p>Connect the display with a USB data cable. Close any serial monitor, then select the display’s port and choose <strong>Install Herald</strong> in the dialog. Keep the cable connected until installation finishes.</p>
+      <p class="warning"><strong>Factory installation erases the entire display.</strong> This includes saved Wi-Fi, rooms and Home Assistant settings. Already using Herald? Hold the room header to update over Wi-Fi.</p>
+      <noscript>Enable JavaScript and reload to install Herald.</noscript>
+      <div id="status" role="status">Checking installer availability…</div>
+      <div id="actions" hidden>
+        <label><input id="consent" type="checkbox" autocomplete="off"> I’ve checked the board model and agree to erase its flash.</label>
+        <esp-web-install-button>
+          <button type="button" slot="activate" disabled>Connect display</button>
+        </esp-web-install-button>
+      </div>
+    </section>
+    <section class="guide">
+      <h2>After installation</h2>
+      <ol>
+        <li>When Setup Mode appears, join <strong>Thermostat-Setup</strong> from your phone or computer using the password <code>thermostat</code>.</li>
+        <li>Open <a href="http://192.168.4.1/">192.168.4.1</a> and save your home Wi-Fi details.</li>
+        <li>Rejoin your home network. Open the address on the display and enter your Home Assistant URL, long-lived access token and room settings.</li>
+      </ol>
+      <details>
+        <summary>Can’t connect or finish installing?</summary>
+        <p><strong>Missing port or permission denied?</strong> Use desktop Chrome or Edge, allow serial access for this site and try another USB data cable. Close other tabs or apps using the port, then connect again.</p>
+        <p><strong>Connection failed?</strong> Hold BOOT, tap RESET and release BOOT immediately. Retry the installer. After installation, tap RESET with BOOT released if the screen stays blank.</p>
+        <p><strong>Download or write interrupted?</strong> Restore the connection, reload this page and repeat the full installation.</p>
+      </details>
+    </section>
+  </main>
+  <footer>
+    <a href="https://github.com/wkipo/Herald/blob/main/LICENSE">Herald license</a>
+    <a href="https://esphome.github.io/esp-web-tools/">ESP Web Tools ↗</a>
+  </footer>
+</body>
+</html>

@@ -32,6 +32,11 @@ jobs:
         env:
           HERALD_SIGNING_KEY: ${{ secrets.HERALD_SIGNING_KEY }}
         run: python3 tools/package_ota.py package "$GITHUB_REF_NAME"
+      - name: Prepare the browser installer
+        run: python3 tools/build_installer.py "$GITHUB_REF_NAME"
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: Herald/build/site
       - name: Publish signed update
         env:
           GH_TOKEN: ${{ github.token }}
@@ -41,6 +46,20 @@ jobs:
             --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' \
             > build/releases.txt
           python3 tools/package_ota.py check "$GITHUB_REF_NAME"
-          gh release create "$GITHUB_REF_NAME" build/firmware.bin build/manifest.json LICENSE \
+          gh release create "$GITHUB_REF_NAME" build/firmware.bin build/manifest.json build/factory_firmware.bin LICENSE \
             --repo "$RELEASE_REPO" --verify-tag --latest --title "Herald $GITHUB_REF_NAME" \
-            --notes "Firmware for Herald ESP32-S3 N16R8."
+            --notes "Elecrow DLC35010R. Use factory_firmware.bin at offset 0 for a new display (erases settings). Existing Herald devices should update over Wi-Fi."
+
+  installer:
+    needs: publish
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy USB installer
+        id: deployment
+        uses: actions/deploy-pages@v4
