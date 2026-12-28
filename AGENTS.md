@@ -40,6 +40,20 @@ I/O and simulated I2C touch input. No coverage threshold is specified.
 For device changes, verify affected behavior on hardware, including wake
 gestures or Home Assistant refreshes as applicable.
 
+## Delegation
+
+Handle small edits directly. Give each specialist a bounded task and explicit
+file ownership. Run independent tasks in parallel only with disjoint edits.
+
+- Use `herald-ui` for touchscreen behavior and LVGL.
+- Use `herald-runtime` for Home Assistant, workers and provisioning.
+- Use `herald-ota` for flash layouts, signing and release workflows.
+- Use `herald-installer` for browser USB installation and recovery.
+- Use `herald-docs` for guides and release-note generation.
+
+Keep reports near 150 words covering files, checks and blockers. The parent
+integrates changes and runs the full build once when firmware changes.
+
 ## Commit & Pull Request Guidelines
 
 Git history is unavailable in this checkout. Use short imperative subjects

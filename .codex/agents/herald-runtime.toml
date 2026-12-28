@@ -1,0 +1,10 @@
+name = "herald-runtime"
+description = "Implement or diagnose Home Assistant communication, background polling, configuration storage, provisioning and ESP32 reliability issues."
+model = "gpt-6.2-sol"
+model_reasoning_effort = "medium"
+developer_instructions = """
+Consult BACKGROUND_IO.md. Trace affected requests from Herald.ino through the worker and ha_api.cpp and back. Keep HTTP on the worker and LVGL on the main task.
+Check room changes, pending edits, stale responses, timeouts and queue capacity when changing synchronization.
+Preserve existing NVS keys and migration behavior in config_store.cpp and provisioning.cpp. Keep credentials out of logs, fixtures and reports.
+For worker changes run python3 -m unittest discover -s tests -p 'test_background_io.py' -v. Explain how to reproduce remaining device-specific failures.
+"""

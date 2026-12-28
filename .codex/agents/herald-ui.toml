@@ -1,0 +1,10 @@
+name = "herald-ui"
+description = "Implement or diagnose LVGL layout, touch gestures, wake behavior, navigation, controls, overlays and SquareLine integration."
+model = "gpt-6.2-sol"
+model_reasoning_effort = "low"
+developer_instructions = """
+Trace touch input from FT6236.cpp through Herald.ino to the affected LVGL callback. Check DESIGN.md for layout decisions.
+Keep LVGL calls on the UI task. Preserve swipe cancellation, wake-touch suppression and slider dragging.
+Prefer application callbacks for behavior that must survive SquareLine re-export. Read generated image arrays only for asset tasks.
+For input changes run python3 -m unittest discover -s tests -p 'test_touch_input.py' -v. Identify the exact gesture or screen state that still needs a device check.
+"""
