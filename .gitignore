@@ -2,6 +2,11 @@
 .DS_Store
 .claude/
 .codex/
+!/.codex/
+/.codex/*
+!/.codex/agents/
+/.codex/agents/*
+!/.codex/agents/*.toml
 .vscode/
 .idea/
 icons/pythonScript/imgconv/
