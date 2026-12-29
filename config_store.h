@@ -46,13 +46,20 @@ typedef struct {
   uint8_t room_count;       /* 1..MAX_ROOMS */
   uint8_t local_room;       /* Index of room this controller is in (for screensaver) */
   RoomConfig rooms[MAX_ROOMS];
+  bool auto_update_checks;
+  float temp_step;
+  float eco_temp;
+  float comfort_temp;
 } AppConfig;
+
+/* Initialize a fresh configuration or an older backup with safe defaults. */
+void config_defaults(AppConfig *cfg);
 
 /* Load config from NVS. Returns true if a previously saved config was found. */
 bool config_load(AppConfig *cfg);
 
 /* Save config to NVS. */
-void config_save(const AppConfig *cfg);
+bool config_save(const AppConfig *cfg);
 
 /* Erase all stored config (factory reset). */
 void config_clear(void);

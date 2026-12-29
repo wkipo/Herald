@@ -15,6 +15,7 @@ void provision_stop();
 
 // Start settings web server in background (STA mode, no AP).
 // Accessible via board's IP on port 80.
+const char *settings_code();
 void settings_server_start(AppConfig *cfg);
 
 // Call in loop(). Processes HTTP requests.

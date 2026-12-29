@@ -14,15 +14,16 @@ bool manual = false;
 bool visible = false;
 OtaStage renderedStage;
 int renderedProgress;
+char renderedVersion[32];
 
 lv_obj_t *overlay, *title, *detail, *dismiss, *dismissText, *install, *bar;
 
 void requestCheck(bool userRequested) {
+  if (!otaCheck()) return;
   manual = userRequested;
   pending = true;
   lastCheck = millis();
   checkInterval = 24 * hour;
-  otaCheck();
 }
 
 void closeDialog(lv_event_t *) {
@@ -35,7 +36,7 @@ void closeDialog(lv_event_t *) {
 void startInstall(lv_event_t *) {
   // Show installation failures even when discovery was automatic.
   manual = true;
-  otaInstall();
+  otaInstall(renderedVersion);
 }
 
 lv_obj_t *makeLabel(lv_obj_t *card, const lv_font_t *font, int y) {
@@ -138,6 +139,7 @@ void render(const OtaStatus &status) {
   visible = true;
   renderedStage = status.stage;
   renderedProgress = status.progress;
+  strlcpy(renderedVersion, status.version, sizeof(renderedVersion));
 }
 }  // namespace
 
@@ -151,13 +153,23 @@ void otaUiCheck() {
   else manual = true;
 }
 
-void otaUiTick(bool canShow) {
+void otaUiTick(bool canShow, bool periodicEnabled) {
+  if (!periodicEnabled && !manual) {
+    if (visible) closeDialog(nullptr);
+    pending = false;
+    return;
+  }
   if (!pending) {
     if (millis() - lastCheck < checkInterval || WiFi.status() != WL_CONNECTED) return;
     requestCheck(false);
   }
 
   OtaStatus status = otaStatus();
+  if (status.fromSetup) {
+    if (visible) closeDialog(nullptr);
+    pending = false;
+    return;
+  }
   if (!manual && status.stage != OtaStage::Available) {
     if (status.stage == OtaStage::Checking) return;
     if (status.stage == OtaStage::Failed) checkInterval = hour;

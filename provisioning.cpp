@@ -1,16 +1,18 @@
 #include "provisioning.h"
+#include <memory>
 #include "entity_icons.h"
 #include <WiFi.h>
 #include <ESPAsyncWebServer.h>
 #include <DNSServer.h>
 #include <ArduinoJson.h>
 #include <lvgl.h>
+#include "setup_routes.h"
 
 static DNSServer      dnsServer;
 static AsyncWebServer webServer(80);
 static const AppConfig *prefill = nullptr;
 static lv_obj_t       *setupScreen = nullptr;
-static bool            rebootPending = false;
+static volatile bool   rebootPending = false;
 static unsigned long   rebootAt = 0;
 static bool            isBackgroundMode = false;
 
@@ -29,7 +31,7 @@ static bool hasParam(AsyncWebServerRequest *r, const char *name) {
 // ── HTML head with CSS + JavaScript (PROGMEM) ────────────────────
 static const char PAGE_HEAD[] PROGMEM = R"rawlit(<!DOCTYPE html><html><head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Thermostat Settings</title><style>
+<title>Herald settings</title><style>
 *{box-sizing:border-box}
 body{font-family:-apple-system,system-ui,sans-serif;background:#1E1E32;color:#E0E0F0;margin:0;padding:16px}
 h1{color:#FF8C20;text-align:center;font-size:1.4em}
@@ -71,6 +73,23 @@ button[type=submit]:hover{background:#FFAA40}
   .entity-row{flex-direction:column}
   .entity-row>div,.entity-row>div:nth-child(3),.entity-row>div:nth-child(4){flex:1 1 100%;min-width:100%}
 }
+.hint{color:#bec6d9;font-size:.86em;margin-top:6px}
+#updates{max-width:560px;margin:24px auto}
+#updates a{color:#ffcb86}
+[hidden]{display:none!important}
+progress{width:100%;accent-color:#ffb057}
+body{max-width:820px;margin:auto}
+input[type=checkbox]{width:auto}
+section,.room-section{border-radius:14px}
+nav{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin:12px auto 22px}
+nav a,#updates a{color:#ffd39e;text-underline-offset:3px}
+nav a{background:#30304d;padding:8px 11px;text-decoration:none;border-radius:7px;font-size:.88rem}
+nav a:hover{background:#454567}
+#updates,#backup{background:#25253c;padding:16px}
+#updates h2,#backup h2{margin-top:0}
+form button[type=submit]{position:sticky;bottom:8px;z-index:2}
+#climate~label input[type=number]{font-variant-numeric:tabular-nums}
+input:focus,select:focus,button:focus-visible{outline:2px solid #ffbf78}
 </style>
 <script>
 function updateRooms(){
@@ -159,20 +178,6 @@ function factoryReset(){
     });
   }
 }
-function restoreConfig(){
-  var fi=document.getElementById('restore_file');
-  if(!fi||!fi.files.length){alert('Select a backup file first.');return;}
-  var reader=new FileReader();
-  reader.onload=function(e){
-    try{JSON.parse(e.target.result);}catch(x){alert('Invalid JSON file.');return;}
-    if(!confirm('Restore configuration from backup?\n\nCurrent settings will be overwritten and the device will reboot.'))return;
-    fetch('/restore',{method:'POST',headers:{'Content-Type':'application/json'},body:e.target.result}).then(function(r){return r.json()}).then(function(d){
-      if(d.ok){document.body.innerHTML='<div style="text-align:center;margin-top:40vh"><h1 style="color:#3DAA5C">Config Restored!</h1><p>Rebooting in 3 seconds...</p></div>';}
-      else{alert('Restore failed: '+(d.error||'unknown error'));}
-    }).catch(function(){alert('Restore failed: network error');});
-  };
-  reader.readAsText(fi.files[0]);
-}
 </script>
 </head><body>)rawlit";
 
@@ -220,20 +225,6 @@ static void inputField(String &html, const char *label, const char *name,
   if (required) html += F(" required");
   if (placeholder) { html += F(" placeholder=\""); html += placeholder; html += '"'; }
   html += '>';
-}
-
-static void textareaField(String &html, const char *label, const char *name,
-                          const char *value, bool required) {
-  html += F("<label>");
-  html += label;
-  if (required) html += F(" *");
-  html += F("</label><textarea name=\"");
-  html += name;
-  html += '"';
-  if (required) html += F(" required");
-  html += '>';
-  html += htmlEsc(value);
-  html += F("</textarea>");
 }
 
 static void selectField(String &html, const char *label, const char *name,
@@ -424,10 +415,12 @@ static void buildRoomSection(String &html, uint8_t r, const RoomConfig *rc,
 
 // ── Backup / Restore handlers ───────────────────────────────────
 
-static void handleBackup(AsyncWebServerRequest *request) {
-  if (!prefill) { request->send(500, "text/plain", "No config"); return; }
-
-  DynamicJsonDocument doc(8192);
+static bool makeBackup(String &json) {
+  JsonDocument doc;
+  doc["auto_update_checks"] = prefill->auto_update_checks;
+  doc["temp_step"] = prefill->temp_step;
+  doc["eco_temp"] = prefill->eco_temp;
+  doc["comfort_temp"] = prefill->comfort_temp;
   doc["wifi_ssid"]   = prefill->wifi_ssid;
   doc["wifi_pass"]   = prefill->wifi_pass;
   doc["ha_url"]      = prefill->ha_url;
@@ -458,54 +451,48 @@ static void handleBackup(AsyncWebServerRequest *request) {
     }
   }
 
-  String json;
-  serializeJsonPretty(doc, json);
-
-  AsyncWebServerResponse *resp = request->beginResponse(200, "application/json", json);
-  resp->addHeader("Content-Disposition", "attachment; filename=\"herald_config.json\"");
-  request->send(resp);
-  Serial.println("[settings] Config backup downloaded");
+  if (doc.overflowed() || measureJson(doc) > 16000) return false;
+  return serializeJson(doc, json) == measureJson(doc);
 }
 
-static String restoreBody;
+static bool restoreConfig(const String &body) {
+  JsonDocument doc;
+  if (deserializeJson(doc, body) || !doc["encrypted"].isNull() ||
+      !doc["room_count"].is<int>() || doc["room_count"].as<int>() < 1 ||
+      doc["room_count"].as<int>() > MAX_ROOMS ||
+      !doc["rooms"].is<JsonArray>() || doc["rooms"].size() != doc["room_count"].as<size_t>())
+    return false;
 
-static void handleRestoreBody(AsyncWebServerRequest *request, uint8_t *data,
-                              size_t len, size_t index, size_t total) {
-  if (index == 0) restoreBody.clear();
-  restoreBody += String((char *)data, len);
-}
-
-static void handleRestore(AsyncWebServerRequest *request) {
-  if (restoreBody.length() == 0) {
-    request->send(400, "application/json", "{\"error\":\"Empty body\"}");
-    return;
-  }
-
-  DynamicJsonDocument doc(8192);
-  DeserializationError err = deserializeJson(doc, restoreBody);
-  restoreBody.clear();
-
-  if (err) {
-    String msg = "{\"error\":\"Invalid JSON: ";
-    msg += err.c_str();
-    msg += "\"}";
-    request->send(400, "application/json", msg);
-    return;
-  }
-
-  AppConfig cfg;
-  memset(&cfg, 0, sizeof(cfg));
-
+  // A partial import must never silently truncate a password or access token.
+  auto fits = [](JsonVariantConst value, size_t capacity) {
+    JsonString text = value.as<JsonString>();
+    return text && text.size() < capacity && text.size() == strlen(text.c_str());
+  };
+  if (!fits(doc["wifi_ssid"], sizeof(prefill->wifi_ssid)) ||
+      !fits(doc["wifi_pass"], sizeof(prefill->wifi_pass)) ||
+      !fits(doc["ha_url"], sizeof(prefill->ha_url)) ||
+      !fits(doc["ha_token"], sizeof(prefill->ha_token))) return false;
+  std::unique_ptr<AppConfig> buffer(new (std::nothrow) AppConfig);
+  if (!buffer) return false;
+  AppConfig &cfg = *buffer;
+  config_defaults(&cfg);
+  cfg.auto_update_checks = doc["auto_update_checks"] | true;
+  cfg.temp_step = doc["temp_step"] | 0.5f;
+  cfg.eco_temp = doc["eco_temp"] | 18.0f;
+  cfg.comfort_temp = doc["comfort_temp"] | 22.0f;
+  if (!validPreferences(cfg)) return false;
   strlcpy(cfg.wifi_ssid, doc["wifi_ssid"] | "", sizeof(cfg.wifi_ssid));
   strlcpy(cfg.wifi_pass, doc["wifi_pass"] | "", sizeof(cfg.wifi_pass));
   strlcpy(cfg.ha_url,    doc["ha_url"]    | "", sizeof(cfg.ha_url));
   strlcpy(cfg.ha_token,  doc["ha_token"]  | "", sizeof(cfg.ha_token));
   cfg.room_count = constrain(doc["room_count"] | 1, 1, MAX_ROOMS);
-  cfg.local_room = constrain(doc["local_room"] | 0, 0, cfg.room_count - 1);
+  if (!doc["local_room"].is<uint8_t>() || doc["local_room"].as<int>() >= cfg.room_count) return false;
+  cfg.local_room = doc["local_room"].as<uint8_t>();
 
   JsonArray rooms = doc["rooms"];
   for (uint8_t r = 0; r < cfg.room_count && r < rooms.size(); r++) {
     JsonObject robj = rooms[r];
+    if (!robj["entities"].is<JsonArray>() || !robj["name"].is<const char *>()) return false;
     RoomConfig *room = &cfg.rooms[r];
 
     strlcpy(room->name,           robj["name"]           | "", sizeof(room->name));
@@ -518,9 +505,14 @@ static void handleRestore(AsyncWebServerRequest *request) {
     room->entity_count = constrain(robj["entity_count"] | 0, 0, max_ent);
 
     JsonArray entities = robj["entities"];
+    if (!robj["entity_count"].is<int>() || robj["entity_count"].as<int>() != room->entity_count ||
+        entities.size() != room->entity_count) return false;
     for (uint8_t e = 0; e < room->entity_count && e < entities.size(); e++) {
       JsonObject eobj = entities[e];
       EntityConfig *ent = &room->entities[e];
+      if (!fits(eobj["entity_id"], sizeof(ent->entity_id)) ||
+          !fits(eobj["display_name"], sizeof(ent->display_name)) ||
+          !eobj["type"].is<uint8_t>() || eobj["type"].as<int>() > 2) return false;
 
       strlcpy(ent->display_name, eobj["display_name"] | "", sizeof(ent->display_name));
       strlcpy(ent->entity_id,    eobj["entity_id"]    | "", sizeof(ent->entity_id));
@@ -531,13 +523,10 @@ static void handleRestore(AsyncWebServerRequest *request) {
     }
   }
 
-  config_save(&cfg);
-
-  request->send(200, "application/json", "{\"ok\":true}");
-  rebootPending = true;
-  rebootAt = millis() + 3000;
-  Serial.println("[settings] Config restored from backup, rebooting...");
+  return config_is_valid(&cfg) && config_save(&cfg);
 }
+
+#include "setup_transfer.h"
 
 // ── Route handlers ───────────────────────────────────────────────
 
@@ -549,14 +538,14 @@ static void handleRoot(AsyncWebServerRequest *request) {
     html.reserve(2048);
     html += FPSTR(PAGE_HEAD);
     html += F("<h1>WiFi Setup</h1>");
-    html += F("<form method=\"POST\" action=\"/save\">");
+    html += F("<form method=\"POST\" action=\"/save\" autocomplete=\"off\">");
     html += F("<label>SSID *</label>");
-    html += F("<input type=\"text\" name=\"ssid\" id=\"ssid_input\" value=\"");
+    html += F("<input type=\"text\" maxlength=\"32\" name=\"ssid\" id=\"ssid_input\" value=\"");
     html += htmlEsc(prefill->wifi_ssid);
     html += F("\" required placeholder=\"Enter or scan for WiFi\">");
     html += F("<button type=\"button\" class=\"scan-btn\" id=\"scan_btn\" onclick=\"scanWifi()\">Scan WiFi</button>");
     html += F("<div id=\"wifi_list\"></div>");
-    inputField(html, "Password", "pass", prefill->wifi_pass, "password", false);
+    inputField(html, "Password", "pass", "", "password", false, "Leave blank to keep saved password");
     html += F("<button type=\"submit\">Save &amp; Connect</button>");
     html += F("</form>");
     html += FPSTR(PAGE_TAIL);
@@ -565,35 +554,19 @@ static void handleRoot(AsyncWebServerRequest *request) {
   }
 
   // Background mode: full settings form
-  html.reserve(18432);
+  if (!html.reserve(80000)) return request->send(503, "text/plain", "Insufficient setup memory.");
   html += FPSTR(PAGE_HEAD);
 
   // Header with IP info
   html += F("<div class=\"ip-info\">");
   html += WiFi.localIP().toString();
   html += F("</div>");
-  html += F("<h1>Thermostat Settings</h1>");
-  html += F("<form method=\"POST\" action=\"/save\">");
+  html += F("<h1>Herald settings</h1><nav><a href='#rooms'>Rooms</a>"
+            "<a href='#climate'>Thermostat</a><a href='#schedule'>Updates</a>"
+            "<a href='#backup'>Backup</a><a href='#network'>Network</a></nav>");
+  html += F("<form method=\"POST\" action=\"/save\" autocomplete=\"off\">");
 
-  // WiFi section
-  html += F("<h2>WiFi</h2>");
-  html += F("<label>SSID *</label>");
-  html += F("<input type=\"text\" name=\"ssid\" id=\"ssid_input\" value=\"");
-  html += htmlEsc(prefill->wifi_ssid);
-  html += F("\" required placeholder=\"Enter or scan for WiFi\">");
-  html += F("<button type=\"button\" class=\"scan-btn\" id=\"scan_btn\" onclick=\"scanWifi()\">Scan WiFi</button>");
-  html += F("<div id=\"wifi_list\"></div>");
-  inputField(html, "Password", "pass", prefill->wifi_pass, "password", false);
-
-  // Home Assistant
-  html += F("<h2>Home Assistant</h2>");
-  inputField(html, "URL", "ha_url", prefill->ha_url, "text", true,
-             "http://192.168.1.x:8123");
-  html += F("<div class=\"hint\">Include http:// and port, no trailing slash</div>");
-  textareaField(html, "Long-Lived Access Token", "ha_token", prefill->ha_token, true);
-
-  // Rooms section
-  html += F("<h2>Rooms</h2>");
+  html += F("<h2 id='rooms'>Rooms</h2>");
 
   uint8_t rc = prefill->room_count;
   if (rc < 1) rc = 1;
@@ -625,31 +598,37 @@ static void handleRoot(AsyncWebServerRequest *request) {
     buildRoomSection(html, r, &prefill->rooms[r], rc);
   }
 
-  // Init JS
-  html += F("<script>");
-  html += F("updateRooms();");
-  for (uint8_t r = 0; r < MAX_ROOMS; r++) {
-    char buf[32];
-    snprintf(buf, sizeof(buf), "updateThermo(%d);updateEntities(%d);", r, r);
-    html += buf;
-  }
+  // updateThermo also clamps the entity count and refreshes the tile rows.
+  html += F("<script>updateRooms();for(let i=0;i<");
+  html += String(MAX_ROOMS);
+  html += F(";i++)updateThermo(i);");
   html += F("</script>");
 
+  appendPreferences(html, *prefill);
+
+  html += F("<script src='/preview.js'></script>");
+
+  // Network credentials are write-only.
+  html += F("<h2 id='network'>Wi-Fi</h2>");
+  html += F("<label>SSID *</label>");
+  html += F("<input type=\"text\" maxlength=\"32\" name=\"ssid\" id=\"ssid_input\" value=\"");
+  html += htmlEsc(prefill->wifi_ssid);
+  html += F("\" required placeholder=\"Enter or scan for WiFi\">");
+  html += F("<button type=\"button\" class=\"scan-btn\" id=\"scan_btn\" onclick=\"scanWifi()\">Scan WiFi</button>");
+  html += F("<div id=\"wifi_list\"></div>");
+  inputField(html, "Password", "pass", "", "password", false, "Leave blank to keep saved password");
+
+  html += F("<label class='cb-row'><input type='checkbox' name='open_wifi'>Open Wi-Fi network (clear password)</label>");
+  html += F("<h2>Home Assistant</h2>");
+  inputField(html, "URL", "ha_url", prefill->ha_url, "text", true, "http://192.168.1.20:8123");
+  inputField(html, "Long-lived access token", "ha_token", "", "password",
+             !prefill->ha_token[0], "Leave blank to keep the token for the same URL");
+  html += F("<p class='hint'>Use a trusted network for HTTP setup. Enter a new password for a different network.</p>");
   html += F("<button type=\"submit\">Save &amp; Reboot</button>");
   html += F("</form>");
 
-  // Backup & Restore
-  html += F("<div style=\"max-width:560px;margin:24px auto 0\">");
-  html += F("<h2>Backup &amp; Restore</h2>");
-  html += F("<a href=\"/backup\" download=\"herald_config.json\">"
-            "<button type=\"button\" class=\"scan-btn\" style=\"width:100%;padding:14px;font-size:1em;margin-bottom:10px\">"
-            "Download Backup</button></a>");
-  html += F("<label style=\"margin-top:0\">Restore from file</label>");
-  html += F("<input type=\"file\" id=\"restore_file\" accept=\".json,application/json\" "
-            "style=\"margin-top:4px\">");
-  html += F("<button type=\"button\" class=\"scan-btn\" style=\"width:100%;padding:14px;font-size:1em;margin-top:8px\" "
-            "onclick=\"restoreConfig()\">Restore Backup</button>");
-  html += F("</div>");
+  html += FPSTR(SETUP_CONTROLS);
+  html += FPSTR(BACKUP_CONTROLS);
 
   // Factory reset button
   html += F("<div style=\"max-width:560px;margin:0 auto\">");
@@ -657,18 +636,36 @@ static void handleRoot(AsyncWebServerRequest *request) {
   html += F("</div>");
 
   html += FPSTR(PAGE_TAIL);
-  request->send(200, "text/html", html);
+  if (!html.endsWith("</body></html>")) return request->send(503, "text/plain", "Not enough memory to load setup.");
+  auto *page = request->beginResponse(200, "text/html", html);
+  page->addHeader("Cache-Control", "no-store");
+  page->addHeader("X-Frame-Options", "DENY");
+  request->send(page);
 }
 
 static void handleSave(AsyncWebServerRequest *request) {
+  if (setupBusy() || updating()) return request->send(409, "text/plain", "Operation in progress.");
+  if (!request->hasParam("ssid", true) || !request->hasParam("pass", true) ||
+      getParam(request, "ssid").length() == 0 || getParam(request, "ssid").length() >= sizeof(prefill->wifi_ssid) ||
+      getParam(request, "pass").length() >= sizeof(prefill->wifi_pass) ||
+      getParam(request, "ha_url").length() >= sizeof(prefill->ha_url) ||
+      getParam(request, "ha_token").length() >= sizeof(prefill->ha_token))
+    return request->send(400, "text/plain", "Check SSID, password, URL and token lengths.");
+  std::unique_ptr<AppConfig> buffer(new (std::nothrow) AppConfig);
+  if (!buffer) return request->send(503, "text/plain", "Insufficient memory.");
+  AppConfig &cfg = *buffer;
   // AP mode: save WiFi credentials only
   if (!isBackgroundMode) {
-    AppConfig cfg;
-    memset(&cfg, 0, sizeof(cfg));
+    cfg = *prefill;
     strlcpy(cfg.wifi_ssid, getParam(request, "ssid").c_str(), sizeof(cfg.wifi_ssid));
     strlcpy(cfg.wifi_pass, getParam(request, "pass").c_str(), sizeof(cfg.wifi_pass));
-    cfg.room_count = 1;
-    config_save(&cfg);
+    if (!cfg.wifi_pass[0] && !strcmp(cfg.wifi_ssid, prefill->wifi_ssid))
+      strlcpy(cfg.wifi_pass, prefill->wifi_pass, sizeof(cfg.wifi_pass));
+    if (!cfg.room_count) cfg.room_count = 1;
+    if (!config_save(&cfg)) {
+      request->send(500, "text/plain", "Wi-Fi settings could not be saved.");
+      return;
+    }
 
     request->send(200, "text/html",
       "<!DOCTYPE html><html><head><meta charset='UTF-8'>"
@@ -681,20 +678,34 @@ static void handleSave(AsyncWebServerRequest *request) {
       "<p style='color:#8888A8;font-size:.9em'>After reboot, open the device's IP<br>"
       "in your browser to complete setup.</p></div></body></html>");
 
-    rebootPending = true;
     rebootAt = millis() + 3000;
+    rebootPending = true;
     Serial.println("[provision] WiFi saved, rebooting...");
     return;
   }
 
   // Background mode: save full configuration
-  AppConfig cfg;
-  memset(&cfg, 0, sizeof(cfg));
+  config_defaults(&cfg);
+  cfg.auto_update_checks = request->hasParam("auto_update_checks", true);
+  cfg.temp_step = getParam(request, "temp_step").toFloat();
+  cfg.eco_temp = getParam(request, "eco_temp").toFloat();
+  cfg.comfort_temp = getParam(request, "comfort_temp").toFloat();
+  if (!validPreferences(cfg)) {
+    request->send(400, "text/plain", "Check the temperature step and presets (5 to 30 C).");
+    return;
+  }
 
   strlcpy(cfg.wifi_ssid, getParam(request, "ssid").c_str(), sizeof(cfg.wifi_ssid));
   strlcpy(cfg.wifi_pass, getParam(request, "pass").c_str(), sizeof(cfg.wifi_pass));
   strlcpy(cfg.ha_url,    getParam(request, "ha_url").c_str(), sizeof(cfg.ha_url));
   strlcpy(cfg.ha_token,  getParam(request, "ha_token").c_str(), sizeof(cfg.ha_token));
+
+  if (!cfg.wifi_pass[0] && !hasParam(request, "open_wifi") &&
+      strcmp(cfg.wifi_ssid, prefill->wifi_ssid))
+    return request->send(400, "text/plain", "Enter the password for the new network or choose Open Wi-Fi.");
+  if (!cfg.wifi_pass[0] && !hasParam(request, "open_wifi"))
+    strlcpy(cfg.wifi_pass, prefill->wifi_pass, sizeof(cfg.wifi_pass));
+  if (hasParam(request, "open_wifi")) cfg.wifi_pass[0] = 0;
 
   // Strip trailing slash from HA URL
   size_t len = strlen(cfg.ha_url);
@@ -704,6 +715,13 @@ static void handleSave(AsyncWebServerRequest *request) {
   String token = cfg.ha_token;
   token.trim();
   strlcpy(cfg.ha_token, token.c_str(), sizeof(cfg.ha_token));
+
+  if (!cfg.ha_token[0] && !strcmp(cfg.ha_url, prefill->ha_url))
+    strlcpy(cfg.ha_token, prefill->ha_token, sizeof(cfg.ha_token));
+  if (!cfg.ha_token[0]) {
+    request->send(400, "text/plain", "Enter a new access token for this Home Assistant URL.");
+    return;
+  }
 
   cfg.room_count = constrain(getParam(request, "room_cnt").toInt(), 1, MAX_ROOMS);
   cfg.local_room = constrain(getParam(request, "local_room").toInt(), 0, cfg.room_count - 1);
@@ -753,7 +771,10 @@ static void handleSave(AsyncWebServerRequest *request) {
     }
   }
 
-  config_save(&cfg);
+  if (!config_is_valid(&cfg) || !config_save(&cfg)) {
+    request->send(400, "text/plain", "Check room settings and available storage.");
+    return;
+  }
 
   request->send(200, "text/html",
     "<!DOCTYPE html><html><head><meta charset='UTF-8'>"
@@ -764,8 +785,8 @@ static void handleSave(AsyncWebServerRequest *request) {
     "<div style='text-align:center'><h1>Configuration Saved!</h1>"
     "<p>Rebooting in 3 seconds...</p></div></body></html>");
 
-  rebootPending = true;
   rebootAt = millis() + 3000;
+  rebootPending = true;
   Serial.println("[settings] Config saved, rebooting soon...");
 }
 
@@ -804,6 +825,7 @@ static void handleScan(AsyncWebServerRequest *request) {
 }
 
 static void handleReset(AsyncWebServerRequest *request) {
+  if (setupBusy() || updating()) return request->send(409, "text/plain", "Operation in progress.");
   request->send(200, "text/html",
     "<!DOCTYPE html><html><head><meta charset='UTF-8'>"
     "<style>body{background:#1E1E32;color:#E0E0F0;font-family:sans-serif;"
@@ -813,8 +835,8 @@ static void handleReset(AsyncWebServerRequest *request) {
     "<p>Rebooting into setup mode...</p></div></body></html>");
 
   config_clear();
-  rebootPending = true;
   rebootAt = millis() + 2000;
+  rebootPending = true;
   Serial.println("[settings] Factory reset requested, rebooting...");
 }
 
@@ -862,7 +884,7 @@ static void createSetupScreen() {
 
   lv_obj_t *passLbl = lv_label_create(card);
   lv_obj_align(passLbl, LV_ALIGN_TOP_MID, 0, 138);
-  lv_label_set_text(passLbl, "Password: thermostat");
+  lv_label_set_text_fmt(passLbl, "Password: %s", setupCode);
   lv_obj_set_style_text_font(passLbl, &lv_font_montserrat_20, LV_PART_MAIN);
   lv_obj_set_style_text_color(passLbl, lv_color_hex(0xB0B0D8), LV_PART_MAIN);
 
@@ -894,9 +916,11 @@ void provision_start(const AppConfig *cfg) {
   rebootPending = false;
 
   WiFi.mode(WIFI_AP);
-  WiFi.softAP("Thermostat-Setup", "thermostat");
+  snprintf(setupCode, sizeof(setupCode), "%08lx%04lx", (unsigned long)esp_random(),
+           (unsigned long)(esp_random() & 0xffff));
+  WiFi.softAP("Thermostat-Setup", setupCode);
   delay(100);
-  Serial.printf("[provision] AP started — SSID: Thermostat-Setup  Pass: thermostat  IP: %s\n",
+  Serial.printf("[provision] AP started — SSID: Thermostat-Setup  IP: %s\n",
                 WiFi.softAPIP().toString().c_str());
 
   dnsServer.start(53, "*", WiFi.softAPIP());
@@ -904,9 +928,8 @@ void provision_start(const AppConfig *cfg) {
   webServer.on("/", HTTP_GET, handleRoot);
   webServer.on("/save", HTTP_POST, handleSave);
   webServer.on("/scan", HTTP_GET, handleScan);
-  webServer.on("/reset", HTTP_POST, handleReset);
-  webServer.on("/backup", HTTP_GET, handleBackup);
-  webServer.on("/restore", HTTP_POST, handleRestore, NULL, handleRestoreBody);
+
+
   webServer.on("/generate_204", HTTP_GET, handleRedirect);
   webServer.on("/hotspot-detect.html", HTTP_GET, handleRedirect);
   webServer.on("/connecttest.txt", HTTP_GET, handleRedirect);
@@ -920,7 +943,7 @@ void provision_start(const AppConfig *cfg) {
 void provision_loop() {
   dnsServer.processNextRequest();
 
-  if (rebootPending && millis() >= rebootAt) {
+  if (rebootPending && (int32_t)(millis() - rebootAt) >= 0) {
     Serial.println("[provision] Rebooting...");
     provision_stop();
     ESP.restart();
@@ -942,23 +965,52 @@ void provision_stop() {
 void settings_server_start(AppConfig *cfg) {
   prefill = cfg;
   isBackgroundMode = true;
+  snprintf(setupCode, sizeof(setupCode), "%08lu", (unsigned long)(esp_random() % 100000000));
+  webServer.addMiddleware([](AsyncWebServerRequest *request, ArMiddlewareNext next) {
+    if (!request->authenticate("herald", setupCode, "Herald")) {
+      request->requestAuthentication("Herald", true);
+      return;
+    }
+    if (request->method() == HTTP_POST &&
+        request->header("Origin") != "http://" + request->host() &&
+        request->header("X-Herald") != "setup") {
+      request->send(403, "text/plain", "Open the settings page on the display's IP.");
+      return;
+    }
+    next();
+  });
+  webServer.on("/preview.js", HTTP_GET, [](AsyncWebServerRequest *request) {
+    request->send(200, "application/javascript", (const uint8_t *)SETUP_PREVIEW, sizeof(SETUP_PREVIEW)-1);
+  });
+  webServer.on("/ota/status", HTTP_GET, firmwareStatus);
+  webServer.on("/ota/check", HTTP_POST, [](AsyncWebServerRequest *request) {
+    if (!request->hasParam("version", true) || setupBusy() || !otaCheckVersion(getParam(request, "version").c_str()))
+      return request->send(409, "text/plain", "Busy or invalid version. Use v1.2.3 or leave blank.");
+    firmwareStatus(request);
+  });
+  webServer.on("/ota/install", HTTP_POST, [](AsyncWebServerRequest *request) {
+    if (!request->hasParam("version", true) || setupBusy() || !otaInstallVersion(getParam(request, "version").c_str()))
+      return request->send(409, "text/plain", "Check the selected version again.");
+    firmwareStatus(request);
+  });
+  webServer.on("/backup", HTTP_POST, queueTransfer, nullptr, transferBody);
+  webServer.on("/restore", HTTP_POST, queueTransfer, nullptr, transferBody);
+  webServer.on("/transfer", HTTP_GET, transferResult);
   rebootPending = false;
 
   webServer.on("/", HTTP_GET, handleRoot);
   webServer.on("/save", HTTP_POST, handleSave);
   webServer.on("/scan", HTTP_GET, handleScan);
   webServer.on("/reset", HTTP_POST, handleReset);
-  webServer.on("/backup", HTTP_GET, handleBackup);
-  webServer.on("/restore", HTTP_POST, handleRestore, NULL, handleRestoreBody);
+
   webServer.begin();
   Serial.printf("[settings] Async web server started — http://%s/\n",
                 WiFi.localIP().toString().c_str());
 }
 
 void settings_server_loop() {
-  // AsyncWebServer is event-driven — nothing to poll.
-  // Only check for pending reboot.
-  if (rebootPending && millis() >= rebootAt) {
+  processTransfer();
+  if (rebootPending && (int32_t)(millis() - rebootAt) >= 0) {
     Serial.println("[settings] Rebooting...");
     webServer.end();
     ESP.restart();

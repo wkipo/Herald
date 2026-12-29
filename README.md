@@ -43,11 +43,12 @@ Writing it at address zero would overwrite the bootloader.
 
 ## Connect to Home Assistant
 
-1. Join the display’s **Thermostat-Setup** Wi-Fi network using the password
-   `thermostat`. Open <http://192.168.4.1/> if setup does not appear.
+1. Join the display’s **Thermostat-Setup** Wi-Fi network with the password
+   shown on its display. Open <http://192.168.4.1/> if setup does not appear.
 2. Enter your home Wi-Fi details and select **Save & Connect**. After the
    display restarts, reconnect your computer or phone to your home network.
-3. Open the address shown on the display. Enter your Home Assistant URL
+3. Open the address on the screen. Sign in as `herald` with the eight-digit
+   code displayed at startup. Enter your Home Assistant URL
    (for example, `http://192.168.1.20:8123`) and a long-lived access token
    from your Home Assistant profile.
 4. Name each room, add the relevant entity IDs and choose **Controller
@@ -57,8 +58,33 @@ Writing it at address zero would overwrite the bootloader.
 
 To reopen settings, press **BOOT** as Herald starts and release it at the
 settings prompt. Holding it for five seconds triggers a factory reset.
-Keep `herald_config.json` backups private. They contain your Wi-Fi password
-and Home Assistant token.
+
+### Edit and test rooms
+
+Select a room and click a tile in **Configure** to edit the associated
+control. Select the room header for layout options. Tap a sensor or the
+setpoint to edit its entity ID. **Test controls** uses sample data in your
+browser. Switching lights, moving a dimmer and changing heating targets in
+this mode sends no commands to Home Assistant. Return to Configure to edit.
+Save & Reboot applies all rooms and thermostat preferences together.
+
+### Credentials and backups
+
+Use a trusted local network. Setup uses HTTP, including for backup passwords.
+Each settings session has a fresh display code. Leave the password or token
+empty to retain it for the same SSID or Home Assistant URL. Changing the
+Home Assistant URL requires entering the token again.
+
+Herald migrates existing settings into an AES-256-GCM record with a random
+installation key in NVS. A full flash dump can include this key and old
+deleted entries. Protection against physical extraction requires hardware-backed
+NVS or flash encryption. Older firmware may need setup again after migration.
+
+**Download backup** encrypts saved settings by default. Keep the password
+(12 characters minimum, 128 UTF-8 bytes maximum) separately. To restore,
+select the file, enter the original password and confirm. Legacy plain JSON
+backups use an empty password. Plain exports include the Wi-Fi password and
+Home Assistant token. Restore replaces settings and restarts the controller.
 
 ## Touch controls
 
@@ -66,14 +92,20 @@ and Home Assistant token.
 | --- | --- |
 | Swipe left or right | Move to the next or previous room |
 | Tap the room header | Cycle to the next room |
-| Tap + or − | Change the setpoint by 0.5 °C |
-| Tap Eco or Comfort | Set 18 °C or 22 °C respectively |
+| Tap + or − | Change the target by 0.1, 0.5 (default) or 1 °C |
+| Tap Eco or Comfort | Apply the configured presets (18 °C and 22 °C by default) |
 | Hold a light configured as dimmable | Open its brightness slider |
 | Tap the screensaver | Wake the display without activating a control |
 
 ## Wireless updates
 
-Hold the room header to check for a new version. Herald also checks after
+In **Firmware updates**, leave the version blank for the latest stable
+release or choose a specific tag. Select **Check for updates**, then confirm
+the verified version with **Install**. Save edits before installing. A signed
+older release can be selected explicitly. Back up settings before downgrading.
+
+Hold the room header for a manual check, even when automatic checks are
+disabled. With daily checks enabled, Herald checks after
 30 seconds and daily thereafter, retrying failed automatic checks hourly.
 The display needs internet access and a synchronized clock.
 
