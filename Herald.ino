@@ -660,12 +660,9 @@ void rebuildEntityGrid(uint8_t ri) {
   }
 }
 
-static constexpr float COMFORT_TEMP = 22.0f;
-static constexpr float ECO_TEMP = 18.0f;
-
 void syncPresets(float setpoint) {
-  setChecked(ui_comfort, setpoint == COMFORT_TEMP);
-  setChecked(ui_eco, setpoint == ECO_TEMP);
+  setChecked(ui_comfort, fabsf(setpoint - appCfg.comfort_temp) < 0.05f);
+  setChecked(ui_eco, fabsf(setpoint - appCfg.eco_temp) < 0.05f);
 }
 
 // ── Apply background results on the LVGL/main task only ───────────
@@ -938,7 +935,7 @@ void on_entity_clicked(lv_event_t *e) {
 void on_thermo_clicked(lv_event_t *e) {
   if (screensaverActive) return;
   beepFeedback();
-  currentSetpoint = lv_event_get_target(e) == ui_comfort ? COMFORT_TEMP : ECO_TEMP;
+  currentSetpoint = lv_event_get_target(e) == ui_comfort ? appCfg.comfort_temp : appCfg.eco_temp;
   syncPresets(currentSetpoint);
   char buf[12];
   snprintf(buf, sizeof(buf), "%.1f\xC2\xB0", currentSetpoint);
@@ -946,12 +943,12 @@ void on_thermo_clicked(lv_event_t *e) {
   onSetpointChanged();
 }
 
-// Temp up button (+0.5°C)
+// Temp up button
 void on_temp_up(lv_event_t *e) {
   lv_event_code_t code = lv_event_get_code(e);
   if (code != LV_EVENT_CLICKED || screensaverActive || !setpointKnown) return;
 
-  if (currentSetpoint < 30.0f) currentSetpoint += 0.5f;
+  currentSetpoint = fminf(30.0f, roundf(currentSetpoint * 10 + appCfg.temp_step * 10) / 10);
   char buf[12];
   snprintf(buf, sizeof(buf), "%.1f\xC2\xB0", currentSetpoint);
   lv_label_set_text(ui_setTemp, buf);
@@ -960,12 +957,12 @@ void on_temp_up(lv_event_t *e) {
   beepFeedback();
 }
 
-// Temp down button (-0.5°C)
+// Temp down button
 void on_temp_down(lv_event_t *e) {
   lv_event_code_t code = lv_event_get_code(e);
   if (code != LV_EVENT_CLICKED || screensaverActive || !setpointKnown) return;
 
-  if (currentSetpoint > 5.0f) currentSetpoint -= 0.5f;
+  currentSetpoint = fmaxf(5.0f, roundf(currentSetpoint * 10 - appCfg.temp_step * 10) / 10);
   char buf[12];
   snprintf(buf, sizeof(buf), "%.1f\xC2\xB0", currentSetpoint);
   lv_label_set_text(ui_setTemp, buf);
@@ -1035,13 +1032,13 @@ void createSetupNeededScreen() {
 
   lv_obj_t *title = lv_label_create(card);
   lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 20);
-  lv_label_set_text(title, "Setup Required");
+  lv_label_set_text(title, "Herald setup");
   lv_obj_set_style_text_font(title, &lv_font_montserrat_48, LV_PART_MAIN);
   lv_obj_set_style_text_color(title, lv_color_hex(0xFF8C20), LV_PART_MAIN);
 
   lv_obj_t *instrLbl = lv_label_create(card);
   lv_obj_align(instrLbl, LV_ALIGN_TOP_MID, 0, 90);
-  lv_label_set_text(instrLbl, "Open in your browser:");
+  lv_label_set_text_fmt(instrLbl, "User: herald    Code: %s", settings_code());
   lv_obj_set_style_text_font(instrLbl, &lv_font_montserrat_20, LV_PART_MAIN);
   lv_obj_set_style_text_color(instrLbl, lv_color_hex(0xB0B0D8), LV_PART_MAIN);
 
@@ -1119,6 +1116,7 @@ void setup() {
   touchInput = lv_indev_drv_register(&indev_drv);
 
   // Load config from NVS
+  WiFi.persistent(false);
   bool loaded = config_load(&appCfg);
 
   // BOOT button: release < 5s = settings mode, hold 5s = factory reset
@@ -1141,6 +1139,7 @@ void setup() {
   }
 
   WiFi.setSleep(true);
+  configTime(0, 0, "pool.ntp.org", "time.nist.gov");
 
   // Boot button was pressed -> settings web server mode
   if (bootAction == 1) {
@@ -1187,8 +1186,7 @@ void setup() {
   lv_obj_add_event_cb(dimOverlaySlider, on_dim_slider_changed, LV_EVENT_ALL, NULL);
   lv_obj_add_event_cb(dimOverlayBg, on_dim_bg_clicked, LV_EVENT_ALL, NULL);
 
-  // NTP
-  configTime(0, 0, "pool.ntp.org", "time.nist.gov");
+
   setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3", 1);
   tzset();
 
@@ -1264,7 +1262,7 @@ void loop() {
   }
 
   otaUiTick(!screensaverActive && !dimOverlayActive && !suppressWakeTouch &&
-            !touchHeld);
+            !touchHeld, appCfg.auto_update_checks);
   if (otaUiActive()) lastTouchUpdate = now;
   applyHaResults();
 

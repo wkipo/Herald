@@ -22,6 +22,7 @@ void publish(OtaStage stage, const char *message = "", const char *version = "",
   strlcpy(next.message, message, sizeof(next.message));
   next.progress = progress;
   portENTER_CRITICAL(&lock);
+  next.fromSetup = status.fromSetup;
   status = next;
   portEXIT_CRITICAL(&lock);
 }
@@ -63,9 +64,19 @@ class Download {
   }
 };
 
-const char *checkRelease() {
+// Only a validated numeric version can enter the GitHub asset path.
+bool openAsset(Download &download, const char *version, const char *asset) {
+  char url[160];
+  if (*version)
+    snprintf(url, sizeof(url), HERALD_RELEASE_ROOT "download/v%s/%s", version, asset);
+  else
+    snprintf(url, sizeof(url), HERALD_RELEASE_ROOT "latest/download/%s", asset);
+  return download.open(url);
+}
+
+const char *checkRelease(const char *requested) {
   Download download;
-  if (!download.open(HERALD_RELEASE_URL "manifest.json"))
+  if (!openAsset(download, requested, "manifest.json"))
     return "Could not fetch the release manifest.";
   char json[2048];
   if (download.length >= sizeof(json)) return "Release manifest too large.";
@@ -74,6 +85,7 @@ const char *checkRelease() {
     return "Incomplete release manifest.";
   json[count] = 0;
   if (!otaParseManifest(json, offer)) return "Release verification failed.";
+  if (*requested && strcmp(requested, offer.version)) return "Release version mismatch.";
   return nullptr;
 }
 
@@ -107,7 +119,7 @@ const char *installRelease() {
   if (!slot || !offer.size || offer.size > slot->size)
     return "Firmware does not fit the OTA slot.";
   Download download;
-  if (!download.open(HERALD_RELEASE_URL "firmware.bin"))
+  if (!openAsset(download, offer.version, "firmware.bin"))
     return "Firmware download failed.";
   if (download.length != offer.size) return "Release size changed. Check again.";
   esp_ota_handle_t handle;
@@ -123,40 +135,57 @@ const char *installRelease() {
 }
 
 void run(void *) {
-  bool installing = otaStatus().stage == OtaStage::Installing;
+  OtaStatus request = otaStatus();
+  bool installing = request.stage == OtaStage::Installing;
   const char *error = nullptr;
   if (WiFi.status() != WL_CONNECTED) error = "Wi-Fi disconnected.";
   else if (time(nullptr) < 1704067200) error = "Waiting for clock sync. Try again.";
-  else error = installing ? installRelease() : checkRelease();
+  else error = installing ? installRelease() : checkRelease(request.version);
 
   if (error) publish(OtaStage::Failed, error);
   else if (installing) {
     publish(OtaStage::Restarting, "", offer.version, 100);
     delay(1000);
     ESP.restart();
-  } else if (otaIsNewer(offer.version)) {
+  } else if (otaIsNewer(offer.version) ||
+             (request.version[0] && strcmp(offer.version, HERALD_VERSION))) {
     publish(OtaStage::Available, "", offer.version);
   } else {
-    publish(OtaStage::Idle, "Firmware is up to date.");
+    publish(OtaStage::Idle, "Firmware is up to date.", offer.version);
   }
   vTaskDelete(nullptr);
 }
 
-void start(bool install) {
+bool start(bool install, const char *version, bool fromSetup) {
+  if (!version) return false;
+  if (*version == 'v') {
+    ++version;
+    if (!*version) return false;
+  }
+  if (*version && !otaValidVersion(version)) return false;
   portENTER_CRITICAL(&lock);
   OtaStage current = status.stage;
-  bool allowed = install ? current == OtaStage::Available :
-                 current == OtaStage::Idle || current == OtaStage::Available ||
-                 current == OtaStage::Failed;
+  // Claim the checked offer and compare the user's choice under one lock.
+  bool allowed;
+  if (install) {
+    allowed = current == OtaStage::Available && status.fromSetup == fromSetup &&
+              !strcmp(status.version, version);
+  } else {
+    allowed = current == OtaStage::Idle || current == OtaStage::Available ||
+              current == OtaStage::Failed;
+  }
   if (allowed) {
     status.stage = install ? OtaStage::Installing : OtaStage::Checking;
     status.progress = 0;
     status.message[0] = 0;
-    if (!install) status.version[0] = 0;
+    status.fromSetup = fromSetup;
+    if (!install) strlcpy(status.version, version, sizeof(status.version));
   }
   portEXIT_CRITICAL(&lock);
-  if (allowed && xTaskCreate(run, "heraldOTA", 16384, nullptr, 1, nullptr) != pdPASS)
+  if (!allowed) return false;
+  if (xTaskCreate(run, "heraldOTA", 16384, nullptr, 1, nullptr) != pdPASS)
     publish(OtaStage::Failed, "Insufficient memory for update.");
+  return true;
 }
 }  // namespace
 
@@ -167,5 +196,7 @@ OtaStatus otaStatus() {
   return snapshot;
 }
 
-void otaCheck() { start(false); }
-void otaInstall() { start(true); }
+bool otaCheck() { return start(false, "", false); }
+bool otaCheckVersion(const char *version) { return start(false, version, true); }
+bool otaInstallVersion(const char *version) { return start(true, version, true); }
+bool otaInstall(const char *version) { return start(true, version, false); }

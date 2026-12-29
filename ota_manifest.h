@@ -9,4 +9,5 @@ struct OtaManifest {
 };
 
 bool otaParseManifest(const char *json, OtaManifest &out);
+bool otaValidVersion(const char *version);
 bool otaIsNewer(const char *version);

@@ -34,6 +34,11 @@ static bool parseVersion(const char *s, uint64_t &value) {
   return *s == 0;
 }
 
+bool otaValidVersion(const char *version) {
+  uint64_t value;
+  return parseVersion(version, value);
+}
+
 bool otaIsNewer(const char *version) {
   uint64_t current, candidate;
   return parseVersion(HERALD_VERSION, current) &&
