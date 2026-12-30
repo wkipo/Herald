@@ -4,6 +4,8 @@ Herald puts Home Assistant controls on a wall-mounted touchscreen. Swipe
 between up to four rooms, adjust the heating, dim a light, or check the
 temperature and humidity at a glance.
 
+![Herald touchscreen switching on lights and devices, adjusting the temperature, and selecting Comfort and Eco presets](docs/images/herald-demo.gif)
+
 ## Supported display
 
 Herald targets the [Elecrow CrowPanel ESP32 3.5-inch Terminal](https://www.elecrow.com/esp-terminal-with-esp32-3-5-inch-parallel-480x320-tft-capacitive-touch-display-rgb-by-chip-ili9488.html).
